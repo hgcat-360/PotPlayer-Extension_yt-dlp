@@ -5,7 +5,7 @@
   Placed in \PotPlayer\Extension\Media\PlayParse\
 *************************************************************/
 
-string SCRIPT_VERSION = "260906";
+string SCRIPT_VERSION = "261222";
 
 
 string YTDLP_EXE = "yt-dlp.exe";
@@ -1914,7 +1914,7 @@ class POTPLAYER
 			string path = "HKCU:\\Software\\DAUM\\" + exeName + "\\" + section;
 			
 			string cmd = "powershell";
-			string para = "-NoProfile -Command ";
+			string param = "-NoProfile -Command ";
 			string cmd2 = "[Console]::OutputEncoding = [System.Text.Encoding]::UTF8; ";
 			cmd2 += "$p = '" + path + "'; ";
 			cmd2 += "if(Test-Path $p) { ";
@@ -1928,9 +1928,9 @@ class POTPLAYER
 				cmd2 += "$k.GetValueNames() | ForEach-Object { \"$_=$($k.GetValue($_))\" }";
 			}
 			cmd2 += " }";
-			para += tx.qt(cmd2);
+			param += tx.qt(cmd2);
 			
-			data = HostExecuteProgram(cmd, para);
+			data = HostExecuteProgram(cmd, param);
 			
 			if (!key.empty())
 			{
@@ -1948,16 +1948,16 @@ class POTPLAYER
 	{
 		if (getPlayerExePath())
 		{
-			string options;
-			options = "\"" + url + "\"";
+			string param;
+			param = "\"" + url + "\"";
 			
 			if (expandLocation == 10)
 			{
-				options += " /new";	// add to the queue album of the new window
+				param += " /new";	// add to the queue album of the new window
 			}
 			else
 			{
-				options += " /current";	// current window
+				param += " /current";	// current window
 			}
 			
 			if (expandLocation == 0)
@@ -1966,15 +1966,15 @@ class POTPLAYER
 			}
 			else if (expandLocation == 1)
 			{
-				options += " /add";	// add to the current album
+				param += " /add";	// add to the current album
 			}
 			else if (expandLocation == 2)
 			{
-				options += " /insert";	// insert to the current album
+				param += " /insert";	// insert to the current album
 				// This has an issue in the external-playlist album.
 			}
 			
-			HostExecuteProgram(tx.qt(playerExePath), options);
+			HostExecuteProgram(tx.qt(playerExePath), param);
 			
 			return true;
 		}
@@ -2650,57 +2650,89 @@ class HTTP
 	
 	int noCurl = 0;
 	
-	string getContent(string url, int maxTime, int range, bool isInsecure)
+	int judgeCurlUsable(bool response)
 	{
-		// Uses curl command
-		
-		string options = "";
-		if (maxTime > 0)
-		{
-			options += " --max-time " + maxTime;
-		}
-		if (range < 0)
-		{
-			options += " -I";	// get header
-		}
-		else if (range > 0)
-		{
-			options += " -r 0-" + range;
-			// Not available for dynamic pages that change playlists
-		}
-		//options += " --max-filesize " + fileSize;
-		if (isInsecure)
-		{
-			options += " -k";
-		}
-		//options += " -A " + USER_AGENT;
-		//options += " --referer " + referer;
-		options += " -L --max-redirs 3";	// redirect
-		options += " -s";
-		options += " \"" + url + "\"";
-		string data = HostExecuteProgram("curl", options);
-		
-		if (data.empty())
+		if (!response)
 		{
 			if (noCurl == 0)
 			{
 				string ver = HostExecuteProgram("curl", "-V");
-				if (ver.empty()) noCurl = 1;
+				if (ver.empty())
+				{
+					noCurl = 1;
+					
+					if (cfg.csl > 0)
+					{
+						HostPrintUTF8("\r\n[yt-dlp] CAUTION: \"curl.exe\" is not found.\r\n");
+					}
+				}
 			}
 		}
 		else
 		{
 			noCurl = 0;
 		}
+		return noCurl;
+	}
+	
+	int getStatus(string url, string userAgent = "")
+	{
+		string param = " -w \"%{http_code}\" -o nul -s";	// status code
+		param += " -r 0-1 -m 5";	// minimum access
+		param += " -L --max-redirs 5";	// redirect
+		if (!userAgent.empty()) param += " -A \"" + userAgent + "\"";
+		param += " \"" + url + "\"";
 		
-		if (noCurl > 0)
+		string log = HostExecuteProgram("curl", param);
+		int status = parseInt(log);
+		
+		judgeCurlUsable(status == 0);
+		
+		return status;
+	}
+	
+	int getStatus2(string url, string userAgent = "")
+	{
+		uintptr p = HostOpenHTTP(url, userAgent);
+		int status = HostGetStatusHTTP(p);
+		HostCloseHTTP(p);
+//HostPrintUTF8("status: " + status);
+		return status;
+	}
+	
+	string getContent(string url, int maxTime, int range, bool isInsecure)
+	{
+		// Uses curl command
+		
+		string param = "";
+		if (maxTime > 0)
 		{
-			if (cfg.csl > 0)
-			{
-				HostPrintUTF8("\r\n[yt-dlp] CAUTION: \"curl.exe\" is not found.\r\n");
-			}
+			param += " -m " + maxTime;
 		}
-		else
+		if (range < 0)
+		{
+			param += " -I";	// get header
+		}
+		else if (range > 0)
+		{
+			param += " -r 0-" + range;
+			// Not available for dynamic pages that change playlists
+		}
+		//param += " --max-filesize " + fileSize;
+		if (isInsecure)
+		{
+			param += " -k";
+		}
+		//param += " -A " + USER_AGENT;
+		//param += " --referer " + referer;
+		param += " -L --max-redirs 5";	// redirect
+		param += " -s";
+		param += " \"" + url + "\"";
+		string data = HostExecuteProgram("curl", param);
+		
+		judgeCurlUsable(data.empty());
+		
+		if (noCurl == 0)
 		{
 			if (cfg.csl == 3)
 			{
@@ -3610,7 +3642,7 @@ HIST hist;
 
 class ExecArg
 {
-	string options;
+	string param;
 	uint incTimeout;
 	
 	string path;
@@ -3839,11 +3871,11 @@ class YTDLP
 	bool _fileCopy(string srcPath, string dstPath)
 	{
 		string cmd = "powershell";
-		string para = "-NoProfile -Command ";
+		string param = "-NoProfile -Command ";
 		string cmd2 = "(Copy-Item '" + srcPath + "' '" + dstPath + "' -Force -PassThru).Count";
-		para += tx.qt(cmd2);
+		param += tx.qt(cmd2);
 		
-		string ret = HostExecuteProgram(cmd, para);
+		string ret = HostExecuteProgram(cmd, param);
 		if (parseInt(ret) == 1) return true;
 		return false;
 	}
@@ -3919,7 +3951,7 @@ class YTDLP
 		
 		ExecArg execArg;
 		{
-			execArg.options = " -U";
+			execArg.param = " -U";
 			execArg.incTimeout = 30000;
 		}
 		string output = execExe(execArg);
@@ -4468,7 +4500,7 @@ class YTDLP
 		
 		bool isYoutube = _IsUrlSite(url, "youtube");
 		
-		string options = "";
+		string param = "";
 		
 		if (playlistMode <= 0)
 		{
@@ -4478,29 +4510,29 @@ class YTDLP
 			if (exArg1.itemNum == 0) exArg1.itemNum = 1;
 			if (exArg1.indexReverse)
 			{
-				options += " -I -" + exArg1.itemNum;	// get playlist_count
+				param += " -I -" + exArg1.itemNum;	// get playlist_count
 			}
 			else if (isYoutube || playlistMode < 0)
 			{
-				options += " -I " + exArg1.itemNum;	// get a playlist thumbnail
+				param += " -I " + exArg1.itemNum;	// get a playlist thumbnail
 			}
 			else
 			{
-				options += " -I -" + exArg1.itemNum;	// get playlist_count
+				param += " -I -" + exArg1.itemNum;	// get playlist_count
 			}
 			
 			if (_IsPotentialBiliPart(url))
 			{
-				options += " --yes-playlist";
+				param += " --yes-playlist";
 			}
 			else
 			{
-				options += " --no-playlist";
+				param += " --no-playlist";
 			}
 			
 			if (exArg1.useFlatPlaylist)
 			{
-				options += " --flat-playlist";
+				param += " --flat-playlist";
 			}
 		}
 		else
@@ -4510,38 +4542,38 @@ class YTDLP
 			
 			if (_IsPotentialBiliPart(url))
 			{
-				options += " --yes-playlist";
+				param += " --yes-playlist";
 			}
 			else if (playlistMode == 2)
 			{
-				options += " --yes-playlist";
+				param += " --yes-playlist";
 			}
 			else
 			{
-				options += " --no-playlist";
+				param += " --no-playlist";
 			}
 			
-			options += " --flat-playlist";
+			param += " --flat-playlist";
 			// Fastest and reliable for collecting urls from a playlist.
 			// But collected items have no title or thumbnail except for some websites like youtube.
 			// Missing properties (title/thumbnail/duration) are fetched by a subsequent function "_getMetadata".
 		}
 		
-		bool hasCookie = _addOptionsCookie(options);
+		bool hasCookie = _addOptionCookie(param);
 		
 		if (isYoutube)
 		{
 			string youtubeArgs = _getYoutubeArgs(hasCookie);
-			options += " --extractor-args " + tx.qt(youtubeArgs);
+			param += " --extractor-args " + tx.qt(youtubeArgs);
 			
 			string sb = cfg.getStr("YOUTUBE", "sponsor_block");
 			if (!sb.empty())
 			{
-				options += " --sponsorblock-mark " + tx.qt(sb);
+				param += " --sponsorblock-mark " + tx.qt(sb);
 			}
 		}
 		
-		options += " --all-subs";
+		param += " --all-subs";
 		
 		if (!exArg1.isTwichLive && playlistMode >= 0)
 		{
@@ -4549,7 +4581,7 @@ class YTDLP
 			{
 				if (cfg.getInt("FORMAT", "twitch_live_vod") == 1)
 				{
-					options += " --live-from-start";
+					param += " --live-from-start";
 				}
 			}
 		}
@@ -4557,22 +4589,26 @@ class YTDLP
 		{
 			if (cfg.getInt("YOUTUBE", "youtube_live") == 2)
 			{
-				// PP 260819 and later
-				options += " --live-from-start";
+				if (false)
+				{
+					if (_IsNewerPotVersion("260622"))	// PP 260622 and later
+					{
+						param += " --live-from-start";
+					}
+				}
+				else
+				{
+					cfg.setInt("YOUTUBE", "youtube_live", 1);
+				}
 			}
 		}
 		
-		options += " -R 3";	// default; 10
-		options += " --encoding \"utf8\"";	// prevent garbled text
-		
-		_addOptionsNetwork(options);
+		_addOptionNetwork(param);
 		
 		if (!exArg1.referer.empty())
 		{
-			options += " --add-headers " + tx.qt("Referer: " + exArg1.referer);
+			param += " --add-headers " + tx.qt("Referer: " + exArg1.referer);
 		}
-		
-		string proxy = cfg.getStr("NETWORK", "proxy");
 		
 		if (cfg.getInt("MAINTENANCE", "update_ytdlp") == 1)
 		{
@@ -4581,24 +4617,24 @@ class YTDLP
 				uint curTime = HostGetTickCount();
 				if (updateCheckTime == 0 || curTime - updateCheckTime >= UPDATE_CHECK_INTERVAL)
 				{
-					options += " -U";
+					param += " -U";
 					updateCheckTime = curTime;
 				}
 			}
 		}
 		
-		options += " -j";	// "-j" must be in lower case
+		param += " -j";	// "-j" must be in lower case
 		
 		// Execute
 		string output;
 		if (playlistMode <= 0)
 		{
-			options += " -v";
-			options += " -- " + url;
+			param += " -v";
+			param += " -- " + url;
 			
 			ExecArg execArg;
 			{
-				execArg.options = options;
+				execArg.param = param;
 				execArg.incTimeout = 30000;
 				
 				execArg.path = exArg1.path;
@@ -4609,7 +4645,7 @@ class YTDLP
 		}
 		else
 		{
-			output = _extractPlaylist1(url, options, exArg1);
+			output = _extractPlaylist1(url, param, exArg1);
 		}
 		//output = _reviseLog(output);
 		
@@ -4681,7 +4717,7 @@ class YTDLP
 				}
 			}
 			
-			if (!exArg1.isTwichLive && options.find(" --live-from-start") >= 0)
+			if (!exArg1.isTwichLive && param.find(" --live-from-start") >= 0)
 			{
 				if (_checkLogLiveFromStart(log))
 				{
@@ -4747,59 +4783,56 @@ class YTDLP
 			HostPrintUTF8(msg);
 		}
 		
-		string options = "";
+		string param = "";
 		
 		if (opItem == 1)
 		{
-			options += " -I 1";
+			param += " -I 1";
 		}
 		else if (opItem == -1)
 		{
-			options += " -I -1";	// get playlist_count
+			param += " -I -1";	// get playlist_count
 		}
 		
 		if (opFlat)
 		{
 			// for responsive websites like youtube
-			options += " --flat-playlist";
+			param += " --flat-playlist";
 		}
 		
 		if (_IsPotentialBiliPart(urls[0]))
 		{
-			options += " --yes-playlist";
+			param += " --yes-playlist";
 		}
 		else
 		{
-			options += " --no-playlist";
+			param += " --no-playlist";
 		}
 		
-		options += " -R 3";	// default; 10
-		options += " --encoding \"utf8\"";	// prevent garbled text
+		_addOptionNetwork(param);
 		
-		_addOptionsNetwork(options);
-		
-		bool hasCookie = _addOptionsCookie(options);
+		bool hasCookie = _addOptionCookie(param);
 		
 		if (_IsUrlSite(urls[0], "youtube"))
 		{
 			string youtubeArgs = _getYoutubeArgs(hasCookie);
-			options += " --extractor-args " + tx.qt(youtubeArgs);
+			param += " --extractor-args " + tx.qt(youtubeArgs);
 			
-			//options += " --no-js-runtimes";	// Don't use Deno
+			//param += " --no-js-runtimes";	// Don't use Deno
 		}
 		
-		options += " -j";	// "-j" must be in lower case
+		param += " -j";	// "-j" must be in lower case
 		
 		// Execute
 		string output;
 		if (opItem == 0)
 		{
-			output = _extractPlaylist2(urls, options, exArg2);
+			output = _extractPlaylist2(urls, param, exArg2);
 		}
 		else
 		{
 			exArg2.isResponsive = opFlat;
-			output = _getMetadata(urls, options, exArg2);
+			output = _getMetadata(urls, param, exArg2);
 		}
 		//output = _reviseLog(output);
 		
@@ -4833,19 +4866,19 @@ class YTDLP
 		HostIncTimeOut(execArg.incTimeout);
 		
 		hist.setExeStartTime(execArg.path, execArg.toAlbum, execArg.startTime);
-		string output = HostExecuteProgram(tx.qt(exePath), execArg.options);
+		string output = HostExecuteProgram(tx.qt(exePath), execArg.param);
 		hist.resetExeStartTime(execArg.path, execArg.toAlbum, execArg.startTime);
 		
 		return output;
 	}
 	
-	bool _addOptionsCookie(string &inout options)
+	bool _addOptionCookie(string &inout param)
 	{
 		bool hasCookie = false;
 		string cookieFile = cfg.getStr("COOKIE", "cookie_file");
 		if (!cookieFile.empty())
 		{
-			options += " --cookies " + tx.qt(cookieFile);
+			param += " --cookies " + tx.qt(cookieFile);
 			hasCookie = true;
 		}
 		else
@@ -4853,7 +4886,7 @@ class YTDLP
 			string cookieBrowser = cfg.getStr("COOKIE", "cookie_browser");
 			if (!cookieBrowser.empty())
 			{
-				options += " --cookies-from-browser " + tx.qt(cookieBrowser);
+				param += " --cookies-from-browser " + tx.qt(cookieBrowser);
 				hasCookie = true;
 			}
 		}
@@ -4862,20 +4895,20 @@ class YTDLP
 		{
 			if (cfg.getInt("COOKIE", "mark_watched") == 1)
 			{
-				options += " --mark-watched";
+				param += " --mark-watched";
 			}
 			
 			string bgutilHttp = cfg.getStr("YOUTUBE", "potoken_bgutil_http");
 			bgutilHttp.replace(" ", "");
 			if (!bgutilHttp.empty())
 			{
-				options += " --extractor-args " + tx.qt("youtubepot-bgutilhttp:" + bgutilHttp);
+				param += " --extractor-args " + tx.qt("youtubepot-bgutilhttp:" + bgutilHttp);
 			}
 			string bgutilScript = cfg.getStr("YOUTUBE", "potoken_bgutil_script");
 			bgutilScript.replace(" ", "");
 			if (!bgutilScript.empty())
 			{
-				options += " --extractor-args " + tx.qt("youtubepot-bgutilscript:" + bgutilScript);
+				param += " --extractor-args " + tx.qt("youtubepot-bgutilscript:" + bgutilScript);
 			}
 		}
 		
@@ -4904,32 +4937,42 @@ class YTDLP
 		return youtubeArgs;
 	}
 	
-	void _addOptionsNetwork(string &inout options)
+	void _addOptionNetwork(string &inout param)
 	{
-		options += " --retry-sleep exp=1:10";
+		param += " -R 5";	// default; 10
+		param += " --retry-sleep exp=1:10";
+		
+		param += " --hls-use-mpegts";
+			// For playback while downloading, and reducing the chance of file corruption
+		
+		param += " --encoding \"utf8\"";
+			// prevent garbled text
+		
+		param += " -P temp:" + tx.qt(HostGetTempFolder());
+			// In case yt-dlp needs intermediary files
 		
 		string proxy = cfg.getStr("NETWORK", "proxy");
-		if (!proxy.empty()) options += " --proxy " + tx.qt(proxy);
+		if (!proxy.empty()) param += " --proxy " + tx.qt(proxy);
 		
 		int socketTimeout = cfg.getInt("FORMAT", "socket_timeout");
-		if (socketTimeout > 0) options += " --socket-timeout " + socketTimeout;
+		if (socketTimeout > 0) param += " --socket-timeout " + socketTimeout;
 		
 		string sourceAddress = cfg.getStr("NETWORK", "source_address");
-		if (!sourceAddress.empty()) options += " --source-address " + tx.qt(sourceAddress);
+		if (!sourceAddress.empty()) param += " --source-address " + tx.qt(sourceAddress);
 		
 		string geoProxy = cfg.getStr("NETWORK", "geo_verification_proxy");
-		if (!geoProxy.empty()) options += " --geo-verification-proxy " + tx.qt(geoProxy);
+		if (!geoProxy.empty()) param += " --geo-verification-proxy " + tx.qt(geoProxy);
 		
 		string xff = cfg.getStr("NETWORK", "xff");
-		if (!xff.empty()) options += " --xff " + tx.qt(xff);
+		if (!xff.empty()) param += " --xff " + tx.qt(xff);
 		
 		int ipv = cfg.getInt("NETWORK", "ip_version");
-		if (ipv == 4) options += " -4";
-		else if (ipv == 6) options += " -6";
+		if (ipv == 4) param += " -4";
+		else if (ipv == 6) param += " -6";
 		
 		if (cfg.getInt("NETWORK", "no_check_certificates") == 1)
 		{
-			options += " --no-check-certificates";
+			param += " --no-check-certificates";
 		}
 	}
 	
@@ -5021,7 +5064,7 @@ class YTDLP
 		return pos;
 	}
 	
-	string _extractPlaylist1(string url, string options, ExecExarg1 &exArg1)
+	string _extractPlaylist1(string url, string param, ExecExarg1 &exArg1)
 	{
 		if (url.empty()) return "";
 		string output;
@@ -5036,11 +5079,11 @@ class YTDLP
 		if (waitTime == 0)
 		{
 			uint startTime = HostGetTickCount();
-			string wholeOption = " -v" + options + " -- " + url;
+			string wholeParam = " -v" + param + " -- " + url;
 			
 			ExecArg execArg;
 			{
-				execArg.options = wholeOption;
+				execArg.param = wholeParam;
 				execArg.incTimeout = 200000;
 				
 				execArg.path = exArg1.path;
@@ -5086,13 +5129,13 @@ class YTDLP
 			for (uint i = 1; i <= 10000; i += unitIdx)
 			{
 				if (i > 600) unitIdx = 400;
-				string wholeOption = " -I " + i + ":" + (i + unitIdx - 1);
-				if (i == 1) wholeOption += " -v";
-				wholeOption += options + " -- " + url2;
+				string wholeParam = " -I " + i + ":" + (i + unitIdx - 1);
+				if (i == 1) wholeParam += " -v";
+				wholeParam += param + " -- " + url2;
 				
 				ExecArg execArg;
 				{
-					execArg.options = wholeOption;
+					execArg.param = wholeParam;
 					execArg.incTimeout = 100000;
 					
 					execArg.path = exArg1.path;
@@ -5156,7 +5199,7 @@ class YTDLP
 		return output;
 	}
 	
-	string _extractPlaylist2(array<string> urls, string options, ExecExarg2 &exArg2)
+	string _extractPlaylist2(array<string> urls, string param, ExecExarg2 &exArg2)
 	{
 		if (urls.length() == 0) return "";
 		string output;
@@ -5169,7 +5212,7 @@ class YTDLP
 			uint startTime = HostGetTickCount();
 			ExecArg execArg;
 			{
-				execArg.options = options + " --" + joinedUrls;
+				execArg.param = param + " --" + joinedUrls;
 				execArg.incTimeout = 200000;
 				
 				execArg.path = exArg2.path;
@@ -5207,11 +5250,11 @@ class YTDLP
 			for (uint i = 1; i <= 10000 + unitIdx; i += unitIdx)
 			{
 				if (i > 600) unitIdx = 400;
-				options += " -I " + i + ":" + (i + unitIdx - 1);
+				param += " -I " + i + ":" + (i + unitIdx - 1);
 				
 				ExecArg execArg;
 				{
-					execArg.options = options + " --" + joinedUrls;
+					execArg.param = param + " --" + joinedUrls;
 					execArg.incTimeout = 100000;
 					
 					execArg.path = exArg2.path;
@@ -5264,7 +5307,7 @@ class YTDLP
 		return output;
 	}
 	
-	string _getMetadata(array<string> urls, string options, ExecExarg2 &exArg2)
+	string _getMetadata(array<string> urls, string param, ExecExarg2 &exArg2)
 	{
 		if (urls.length() == 0) return "";
 		string output;
@@ -5295,7 +5338,7 @@ class YTDLP
 			
 			ExecArg execArg;
 			{
-				execArg.options = options + " --" + joinedUrls;
+				execArg.param = param + " --" + joinedUrls;
 				execArg.incTimeout = 200000;
 				
 				execArg.path = exArg2.path;
@@ -5348,7 +5391,7 @@ class YTDLP
 				
 				ExecArg execArg;
 				{
-					execArg.options = options + " --" + joinedUrls;
+					execArg.param = param + " --" + joinedUrls;
 					execArg.incTimeout = 100000;
 					
 					execArg.path = exArg2.path;
@@ -5418,21 +5461,21 @@ class YTDLP
 		return "";
 	}
 	
-	int getProcessId(string options)
+	int getProcessId(string param)
 	{
 		string cmd = "powershell";
 		string cmd2 = 
 			"Get-CimInstance Win32_Process | "
 			"Where-Object {"
 				"$_.Name -eq 'yt-dlp.exe' -and "
-				"$_.CommandLine.Contains('" + options + "') -and "
-				+ (options.find(' -j ') < 0 ? "$_.CommandLine.Contains(' -j ')" : "") +
+				"$_.CommandLine.Contains('" + param + "') -and "
+				+ (param.find(' -j ') < 0 ? "$_.CommandLine.Contains(' -j ')" : "") +
 			"} | "
 			"Sort-Object CreationDate -Descending | "
 			"Select-Object -First 1 -ExpandProperty ProcessId";
 		
-		string para = "-NoProfile -Command " + tx.qt(cmd2);
-		string output = HostExecuteProgram(cmd, para);
+		string psParam = "-NoProfile -Command " + tx.qt(cmd2);
+		string output = HostExecuteProgram(cmd, psParam);
 //HostPrintUTF8("output pid: " + output);
 		return parseInt(output);
 	}
@@ -5451,9 +5494,9 @@ class YTDLP
 				"'Stop-Process FAILED: ' + $_.Exception.Message"
 			"}";
 		
-		string para = "-NoProfile -Command " + tx.qt(cmd2);
+		string param = "-NoProfile -Command " + tx.qt(cmd2);
 		
-		string output = HostExecuteProgram(cmd, para);
+		string output = HostExecuteProgram(cmd, param);
 //HostPrintUTF8("terminate: " + output);
 		
 		if (output.find("FAILED") < 0)
@@ -5475,14 +5518,14 @@ YTDLP ytd;
 
 
 
-void TimeoutThread(any @para)
+void TimeoutThread(any @param)
 {
 	// Terminate yt-dlp.exe forcibly after a specific number of seconds.
 	
 	ExecArg execArg;
-	if (para.retrieve(execArg))
+	if (param.retrieve(execArg))
 	{
-		if (!execArg.options.empty())
+		if (!execArg.param.empty())
 		{
 			int pid;
 			uint unitTime = execArg.incTimeout >= 300000 ? 60000 : (execArg.incTimeout >= 90000 ? 30000 : 10000);
@@ -5491,7 +5534,7 @@ void TimeoutThread(any @para)
 				HostIncTimeOut(unitTime);
 				HostSleep(unitTime);
 //HostPrintUTF8("unitTime: " + unitTime);
-				pid = ytd.getProcessId(execArg.options);
+				pid = ytd.getProcessId(execArg.param);
 				if (pid == 0) return;
 //HostPrintUTF8("yt-dlp.exe is still running...");
 			}
@@ -5611,11 +5654,11 @@ string GetDesc()
 		}
 	}
 	
-	const string SITE_DEV = "https://github.com/yt-dlp/yt-dlp";
-	const string SITE_DESC = "https://github.com/hgcat-360/PotPlayer-Extension-by-yt-dlp";
+	const string SITE_PP_EXT = "https://github.com/hgcat-360/PotPlayer-Extension-by-yt-dlp";
+	const string SITE_YTDLP = "https://github.com/yt-dlp/yt-dlp";
 	string info =
-		"<a href=\"" + SITE_DEV + "\">yt-dlp development (github)</a>\r\n"
-		"<a href=\"" + SITE_DESC + "\">PotPlayer-Extension_yt-dlp (github)</a>\r\n"
+		"<a href=\"" + SITE_PP_EXT + "\">PotPlayer-Extension_yt-dlp (github)</a>\r\n"
+		"<a href=\"" + SITE_YTDLP + "\">yt-dlp development (github)</a>\r\n"
 		"\r\n"
 		"yt-dlp.exe version: ";
 	
@@ -5666,6 +5709,53 @@ string GetDesc()
 	}
 	
 	return info;
+}
+
+
+/*
+string GetWebAccountUrl()
+{
+	// Login URL called from the setting(account) button.
+	// This extension only provides the guide page for web accounts.
+	return "https://github.com/hgcat-360/PotPlayer-Extension_yt-dlp/wiki/Get-Cookies-and-Login";
+}
+*/
+
+/*
+string GetWebAccountDomain()
+{
+	return "www.google.com;www.youtube.com";
+}
+*/
+
+
+
+bool _IsNewerPotVersion(string ver)
+{
+	array<dictionary> match;
+	string reg = "(\\d{2})(\\d{2})(\\d{2})(?:\\D.*)?$";
+	if (!HostRegExpParse(ver, reg, match))
+	{
+		reg = "(\\d{2})[-.](\\d{1,2})[-.](\\d{1,2})(?:\\D.*)?$";
+		HostRegExpParse(ver, reg, match);
+	}
+	if (match.length() == 4)
+	{
+		string curVer = HostGetVersion();
+		array<string> curVerList = curVer.split(".");
+		if (curVerList.length() == 3)
+		{
+			for (uint i = 0; i < 3; i++)
+			{
+				int num = parseInt(string(match[i + 1]["first"]));
+				int curNum = parseInt(curVerList[i]);
+				if (curNum > num) return true;
+				if (curNum < num) break;
+				if (i == 2) return true;
+			}
+		}
+	}
+	return false;
 }
 
 
@@ -7235,7 +7325,7 @@ array<dictionary> _PlaylistParse(const string &in path, uint startTime, Playlist
 			}
 		}
 		
-		// Keep the hash of yt-dlp.exe, which works without issues.
+		// Keep the hash of yt-dlp.exe which works without issues.
 		if (!ytd.tmpHash.empty())
 		{
 			if (ytd.tmpHash != cfg.getStr("MAINTENANCE", "ytdlp_hash"))
@@ -7275,7 +7365,7 @@ array<dictionary> _PlaylistParse(const string &in path, uint startTime, Playlist
 	{
 		if (MetaDataList1.length() > 0)
 		{
-			HostPrintUTF8("\r\n[yt-dlp] Extracting entries complete (" + extractor + "). - " + tx.qt(inUrl) +"\r\n");
+			HostPrintUTF8("\r\n[yt-dlp] Extracting entries completed (" + extractor + "). - " + tx.qt(inUrl) +"\r\n");
 			
 			if (isWholePlaylist)
 			{
@@ -8237,10 +8327,20 @@ string _ReviseCookie(string cookie)
 
 void _SetRefererCookie(string url, JsonValue jFormat, dictionary &data)
 {
+	string userAgent;
 	string referer;
 	JsonValue jHeaders = jFormat["http_headers"];
 	if (jHeaders.isObject())
 	{
+		jsn.getValueString(jHeaders, "User-Agent", userAgent);
+		if (!userAgent.empty())
+		{
+			data["userAgent"] = userAgent;
+			
+			// PP 260114 or later
+			HostSetUrlUserAgentHTTP(url, userAgent);
+		}
+		
 		jsn.getValueString(jHeaders, "Referer", referer);
 		if (!referer.empty())
 		{
@@ -8249,6 +8349,19 @@ void _SetRefererCookie(string url, JsonValue jFormat, dictionary &data)
 			// PP 260114 or later
 			HostSetUrlRefererHTTP(url, referer);
 		}
+		
+		string accept;
+		jsn.getValueString(jHeaders, "Accept", accept);
+		data["accept"] = accept;
+		
+		string acceptLanguage;
+		jsn.getValueString(jHeaders, "Accept-Language", acceptLanguage);
+		data["acceptLanguage"] = acceptLanguage;
+		
+		string secFetchMode;
+		jsn.getValueString(jHeaders, "Sec-Fetch-Mode", secFetchMode);
+		data["secFetchMode"] = secFetchMode;
+		
 	}
 	
 	string cookie;
@@ -8730,7 +8843,7 @@ dictionary _ParseMetaDataStd(JsonValue &root, bool noExpand, string inUrl, strin
 			if (tx.findI(extractor, "youtube") >= 0)
 			{
 				int youtubeLive = cfg.getInt("YOUTUBE", "youtube_live");
-				if (youtubeLive != 1 && youtubeLive != 2)
+				if (youtubeLive != 1 /*&& youtubeLive != 2*/)
 				{
 					// Pass through YouTube Live
 					MetaData["liveThrough"] = true;
@@ -9060,7 +9173,6 @@ dictionary _ParseMetaData(string json, bool isLight, bool noExpand, string inUrl
 	return {};
 }
 
-
 string _PlayitemParse(const string &in path, dictionary &MetaData, array<dictionary> &QualityList, uint startTime)
 {
 	string inUrl = _ReviseUrl(path);
@@ -9306,6 +9418,7 @@ string _PlayitemParse(const string &in path, dictionary &MetaData, array<diction
 	
 	
 	string resolution;
+	string userAgent;
 	string referer;
 	string cookie;
 	
@@ -9419,9 +9532,13 @@ string _PlayitemParse(const string &in path, dictionary &MetaData, array<diction
 			}
 			if (isLive)
 			{
-				if(va != "va")
+				int youtubeLive = cfg.getInt("YOUTUBE", "youtube_live");
+				if (youtubeLive == 1)
 				{
-					continue;
+					if (va != "va")
+					{
+						continue;
+					}
 				}
 			}
 		}
@@ -9693,6 +9810,12 @@ string _PlayitemParse(const string &in path, dictionary &MetaData, array<diction
 			}
 			
 			dictionary Quality;
+			
+			_SetRefererCookie(fmtUrl, jFormat, Quality);
+			if (userAgent.empty()) userAgent = string(Quality["userAgent"]);
+			if (referer.empty()) referer = string(Quality["referer"]);
+			if (cookie.empty()) cookie = string(Quality["cookie"]);
+			
 			Quality["url"] = fmtUrl;
 			Quality["format"] = fmtFormat;
 			Quality["quality"] = fmtQuality;
@@ -9733,9 +9856,46 @@ string _PlayitemParse(const string &in path, dictionary &MetaData, array<diction
 				}
 			}
 			
-			_SetRefererCookie(fmtUrl, jFormat, Quality);
-			if (referer.empty()) referer = string(Quality["referer"]);
-			if (cookie.empty()) cookie = string(Quality["cookie"]);
+			// Check if the first format is accessible.
+			if (QualityList.length() == 0)
+			{
+				bool ok = false;
+				int wait;
+				int max = isYoutube ? 8 : 2;
+				for (wait = 0; wait < max; wait++)
+				{
+					int status = http.getStatus(fmtUrl, userAgent);
+					if (status == 206 || status == 200)
+					{
+						ok = true;
+						if (wait > 0 && cfg.csl > 0)
+						{
+							HostPrintUTF8("  Code: " + status + "  OK");
+							HostSleep(700); HostIncTimeOut(700);
+						}
+						break;
+					}
+					if (status == 0) break;
+					
+					if (cfg.csl > 0)
+					{
+						HostPrintUTF8("  Code: " + status + "  Waiting... " + (wait + 1));
+					}
+					HostSleep(2000); HostIncTimeOut(2000);
+					
+					if (hist.checkCancel(path, false, startTime) > 0) return "";
+				}
+				if (wait > 0 && cfg.csl > 0)
+				{
+					if (!ok)
+					{
+						string msg = "Each format is not accessible.";
+						HostPrintUTF8("  " + msg);
+						MetaData["errorMessage"] = "[yt-dlp]\r\n" + msg + "\r\n" + inUrl;
+					}
+					HostPrintUTF8("\r\n");
+				}
+			}
 			
 			if (cfg.csl > 1)
 			{
@@ -9900,6 +10060,11 @@ string _PlayitemParse(const string &in path, dictionary &MetaData, array<diction
 		if (!cookie.empty())
 		{
 			HostPrintUTF8("Cookie: " + cookie + "\r\n");
+		}
+		
+		if (@QualityList !is null)
+		{
+			HostPrintUTF8("QualityList: " + QualityList.length() + " - " + tx.qt(inUrl) + "\r\n");
 		}
 	}
 	
@@ -10186,11 +10351,13 @@ string _PlayitemParse(const string &in path, dictionary &MetaData, array<diction
 	
 	if (cfg.csl > 0)
 	{
-		HostPrintUTF8("[yt-dlp] Parsing complete (" + extractor + "). - " + tx.qt(inUrl) +"\r\n");
+		string msg = "[yt-dlp] Parsing MetaData completed (" + extractor + ").";
+		msg += " - " + tx.qt(inUrl) + "\r\n";
+		HostPrintUTF8(msg);
 		
 		if (!cookie.empty())
 		{
-			string msg = "[yt-dlp] PotPlayer might fail to play this stream due to its lack of Cookie support.";
+			msg = "[yt-dlp] PotPlayer might fail to play this stream due to its lack of Cookie support.";
 			msg += " - " + tx.qt(inUrl) + "\r\n";
 			HostPrintUTF8(msg);
 		}
@@ -10206,6 +10373,7 @@ string PlayitemParse(const string &in path, dictionary &MetaData, array<dictiona
 {
 	// Called after PlayitemCheck if it returns true
 //HostPrintUTF8("PlayitemParse - " + path + "\r\n");
+//HostPrintUTF8("QualityList: " + (@QualityList is null ? "null" : "not null"));	
 	
 	if (cfg.csl > 0) HostOpenConsole();
 	

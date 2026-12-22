@@ -75,10 +75,10 @@ In addition, you may need the following commands:
 
 * [curl.exe](https://curl.se/windows/)  
 	
-	Used to retrieve server data.  
+	Used to retrieve server data or check server status.  
 	Some features of this extension do not work without **curl**.  
 	
-	Windows 10 and later include **curl.exe** in the system folder by default.  
+	Windows 10 and later include ***curl.exe*** in the system folder by default.  
 	On windows versions earlier than 10, manual setup is required.  
 	Place *curl.exe* in the *system32* folder or in a folder included in the system PATH.  
 <br>
@@ -270,7 +270,7 @@ You can use your system’s **Task Manager** or, preferably, a more user-friendl
 <br>
 <br>
 
->This extension added a feature to forcibly terminate hanging yt-dlp.exe processes in some cases, starting with version 260901.  
+>This extension added a feature to forcibly terminate hanging *yt-dlp.exe* processes in some cases, starting with version 260901.  
 
 <br>
 
