@@ -5,7 +5,7 @@
   Placed in \PotPlayer\Extension\Media\PlayParse\
 *************************************************************/
 
-string SCRIPT_VERSION = "261222";
+string SCRIPT_VERSION = "261226";
 
 
 string YTDLP_EXE = "yt-dlp.exe";
@@ -2675,12 +2675,23 @@ class HTTP
 		return noCurl;
 	}
 	
-	int getStatus(string url, string userAgent = "")
+	int getStatus(string url, string userAgent = "", string referer = "", string cookie = "")
 	{
+		// Uses curl command
+		
 		string param = " -w \"%{http_code}\" -o nul -s";	// status code
 		param += " -r 0-1 -m 5";	// minimum access
-		param += " -L --max-redirs 5";	// redirect
+		
 		if (!userAgent.empty()) param += " -A \"" + userAgent + "\"";
+		if (!referer.empty()) param += " -e \"" + referer + "\"";
+		if (!cookie.empty()) param += " -b \"" + cookie + "\"";
+		
+		param += " -L --max-redirs 5";	// redirect
+		if (cfg.getInt("NETWORK", "no_check_certificates") == 1)
+		{
+			param += " -k";	// insecure
+		}
+		
 		param += " \"" + url + "\"";
 		
 		string log = HostExecuteProgram("curl", param);
@@ -2693,22 +2704,29 @@ class HTTP
 	
 	int getStatus2(string url, string userAgent = "")
 	{
-		uintptr p = HostOpenHTTP(url, userAgent);
-		int status = HostGetStatusHTTP(p);
-		HostCloseHTTP(p);
-//HostPrintUTF8("status: " + status);
+		uintptr ptr = HostOpenHTTP(url, userAgent, "", "", true);
+		int status = HostGetStatusHTTP(ptr);
+		HostCloseHTTP(ptr);
 		return status;
 	}
 	
-	string getContent(string url, int maxTime, int range, bool isInsecure)
+	int getStatus3(string url, string userAgent = "", string referer = "")
+	{
+		HttpClient hc;
+		string header = "";
+		if (!userAgent.empty()) header += "User-Agent: \"" + userAgent + "\"\r\n";
+		if (!referer.empty()) header += "Referer: " + referer + "\r\n";
+		hc.Open(url, userAgent, header, "", true);
+		int status = hc.GetStatus();
+		//hc.Close();
+		return status;
+	}
+	
+	string getContent(string url, int range, int maxTime = 5, string userAgent = "", string referer = "", string cookie = "")
 	{
 		// Uses curl command
 		
 		string param = "";
-		if (maxTime > 0)
-		{
-			param += " -m " + maxTime;
-		}
 		if (range < 0)
 		{
 			param += " -I";	// get header
@@ -2718,16 +2736,22 @@ class HTTP
 			param += " -r 0-" + range;
 			// Not available for dynamic pages that change playlists
 		}
-		//param += " --max-filesize " + fileSize;
-		if (isInsecure)
-		{
-			param += " -k";
-		}
-		//param += " -A " + USER_AGENT;
-		//param += " --referer " + referer;
-		param += " -L --max-redirs 5";	// redirect
 		param += " -s";
+		
+		param += " -m " + maxTime;
+		//param += " --max-filesize " + fileSize;
+		if (!userAgent.empty()) param += " -A \"" + userAgent + "\"";
+		if (!referer.empty()) param += " -e \"" + referer + "\"";
+		if (!cookie.empty()) param += " -b \"" + cookie + "\"";
+		
+		param += " -L --max-redirs 5";	// redirect
+		if (cfg.getInt("NETWORK", "no_check_certificates") == 1)
+		{
+			param += " -k";	// insecure
+		}
+		
 		param += " \"" + url + "\"";
+		
 		string data = HostExecuteProgram("curl", param);
 		
 		judgeCurlUsable(data.empty());
@@ -2766,21 +2790,9 @@ class HTTP
 		return data;
 	}
 	
-	string getContent(string url, int maxTime, int range)
+	string getHeader(string url, int maxTime, string userAgent = "", string referer = "", string cookie = "")
 	{
-		bool isInsecure = (cfg.getInt("NETWORK", "no_check_certificates") == 1);
-		return getContent(url, maxTime, range, isInsecure);
-	}
-	
-	string getHeader(string url, int maxTime, bool isInsecure)
-	{
-		return getContent(url, maxTime, -1, isInsecure);
-	}
-	
-	string getHeader(string url, int maxTime)
-	{
-		bool isInsecure = (cfg.getInt("NETWORK", "no_check_certificates") == 1);
-		return getHeader(url, maxTime, isInsecure);
+		return getContent(url, -1, maxTime, userAgent, referer, cookie);
 	}
 	
 	
@@ -5998,7 +6010,7 @@ int _CheckBiliPart(string url)
 		int idx = parseInt(HostRegExpParse(url, "[?&]p=(\\d+)\\b"));
 		if (idx > 0)
 		{
-			// bilibili part index (?p=1 etc.)
+			// bilibili part index (e.g. ?p=1)
 			return idx;
 		}
 		else
@@ -6264,7 +6276,7 @@ bool _SetOrdinaryAudioThumb(array<dictionary> &out MetaDataList, string url)
 
 bool _CheckRss(string url, string &out imgUrl)
 {
-	string data = http.getContent(url, 5, 2047);
+	string data = http.getContent(url, 2047);
 	if (!data.empty())
 	{
 		int pos1 = data.find("<rss");
@@ -7504,7 +7516,7 @@ bool _PreventReload(array<dictionary> &MetaDataList, string path, uint startTime
 bool PlayitemCheck(const string &in path)
 {
 	// Called when an item is being opened after PlaylistCheck or PlaylistParse
-//HostPrintUTF8("PlayitemCheck\r\n");
+//HostPrintUTF8("PlayitemCheck - " + path + "\r\n");
 	
 	string url = _ReviseUrl(path);
 	url.MakeLower();
@@ -7591,9 +7603,10 @@ bool _IsGeneric(string extractor)
 	return false;
 }
 
+
 string _GetUrlDomain(string url)
 {
-	string domain;
+	string domain = "";
 	url.MakeLower();
 	string _url = HostRegExpParse(url, "^https?://([^/?#]+)");
 	if (_url.empty()) _url = url;
@@ -8095,7 +8108,7 @@ bool _CheckProtocol(string protocol)
 
 int _CheckM3u8Hls(string url)
 {
-	string data = http.getContent(url, 3, 63);
+	string data = http.getContent(url, 63);
 	if (!data.empty())
 	{
 		if (data.find("\n#EXT-X-") >= 0)
@@ -8143,7 +8156,7 @@ bool _GetRadioInfo(dictionary &MetaData, string httpHead, string url)
 		string url2 = url;
 		if (url2.Right(1) == "/") url2.erase(url2.length() - 1);
 		url2 += ".xspf";
-		string data = http.getContent(url2, 5, 2047);
+		string data = http.getContent(url2, 2047);
 		if (!data.empty())
 		{
 			data = HostRegExpParse(data, "<annotation>(.+?)</annotation>");
@@ -8325,19 +8338,21 @@ string _ReviseCookie(string cookie)
 }
 
 
-void _SetRefererCookie(string url, JsonValue jFormat, dictionary &data)
+void _SetHeaderCookie(string url, JsonValue jFormat, dictionary &data)
 {
 	string userAgent;
 	string referer;
 	JsonValue jHeaders = jFormat["http_headers"];
 	if (jHeaders.isObject())
 	{
+		string header;
+		
 		jsn.getValueString(jHeaders, "User-Agent", userAgent);
 		if (!userAgent.empty())
 		{
 			data["userAgent"] = userAgent;
+			header += "User-Agent: " + userAgent + "\r\n";
 			
-			// PP 260114 or later
 			HostSetUrlUserAgentHTTP(url, userAgent);
 		}
 		
@@ -8345,23 +8360,16 @@ void _SetRefererCookie(string url, JsonValue jFormat, dictionary &data)
 		if (!referer.empty())
 		{
 			data["referer"] = referer;
+			header += "Referer: " + referer + "\r\n";
 			
 			// PP 260114 or later
 			HostSetUrlRefererHTTP(url, referer);
 		}
 		
-		string accept;
-		jsn.getValueString(jHeaders, "Accept", accept);
-		data["accept"] = accept;
-		
-		string acceptLanguage;
-		jsn.getValueString(jHeaders, "Accept-Language", acceptLanguage);
-		data["acceptLanguage"] = acceptLanguage;
-		
-		string secFetchMode;
-		jsn.getValueString(jHeaders, "Sec-Fetch-Mode", secFetchMode);
-		data["secFetchMode"] = secFetchMode;
-		
+		if (!header.empty())
+		{
+			HostSetUrlHeaderHTTP(url, header);
+		}
 	}
 	
 	string cookie;
@@ -8628,6 +8636,14 @@ dictionary _ParseMetaDataLight(JsonValue &root, bool noExpand, string inUrl, str
 		}
 		MetaData["title"] = title;
 		
+		if (!title.empty() && !isLive)
+		{
+			// for the playback history in PotPlayer, "RememberFiles"
+			string id;
+			jsn.getValueString(root, "id", id);
+			if (!id.empty()) MetaData["vid"] = id;
+		}
+		
 		string ext;
 		jsn.getValueString(root, "ext", ext);
 		MetaData["fileExt"] = ext;
@@ -8707,6 +8723,7 @@ dictionary _ParseMetaDataStd(JsonValue &root, bool noExpand, string inUrl, strin
 	
 	string webUrl;
 	jsn.getValueString(root, "webpage_url", webUrl);
+		// webUrl is not always the same as inUrl
 	if (webUrl.empty())
 	{
 		HostPrintUTF8("[yt-dlp] CRITICAL ERROR! No webpage URL.\r\n");
@@ -9072,6 +9089,15 @@ dictionary _ParseMetaDataStd(JsonValue &root, bool noExpand, string inUrl, strin
 		MetaData["title"] = title;
 		MetaData["content"] = desc;
 		
+		if (!title.empty() && !isLive)
+		{
+			// for the playback history in PotPlayer, "RememberFiles"
+			string id;
+			jsn.getValueString(root, "id", id);
+			if (!id.empty()) MetaData["vid"] = id;
+//HostPrintUTF8("vid: " + id);
+		}
+		
 		string ext;
 		jsn.getValueString(root, "ext", ext);
 		MetaData["fileExt"] = ext;
@@ -9383,10 +9409,10 @@ string _PlayitemParse(const string &in path, dictionary &MetaData, array<diction
 		return outUrl;
 	}
 	
+	string title = string(MetaData["title"]);
 	if (cfg.csl > 0)
 	{
 		string msg;
-		string title = string(MetaData["title"]);
 		if (!title.empty())
 		{
 			msg += "\r\nTitle: " + title + "\r\n";
@@ -9408,6 +9434,8 @@ string _PlayitemParse(const string &in path, dictionary &MetaData, array<diction
 		}
 	}
 	
+	string webUrl = string(MetaData["webUrl"]);
+	
 	string extractor = string(MetaData["extractor"]);
 	
 	bool isLive = bool(MetaData["isLive"]);
@@ -9415,7 +9443,6 @@ string _PlayitemParse(const string &in path, dictionary &MetaData, array<diction
 	
 	int secDuration;
 	jsn.getValueInt(root, "duration", secDuration);
-	
 	
 	string resolution;
 	string userAgent;
@@ -9434,7 +9461,7 @@ string _PlayitemParse(const string &in path, dictionary &MetaData, array<diction
 		}
 		else
 		{
-			_SetRefererCookie(outUrl, root, MetaData);
+			_SetHeaderCookie(outUrl, root, MetaData);
 			referer = string(MetaData["referer"]);
 			cookie = string(MetaData["cookie"]);
 			
@@ -9811,7 +9838,7 @@ string _PlayitemParse(const string &in path, dictionary &MetaData, array<diction
 			
 			dictionary Quality;
 			
-			_SetRefererCookie(fmtUrl, jFormat, Quality);
+			_SetHeaderCookie(fmtUrl, jFormat, Quality);
 			if (userAgent.empty()) userAgent = string(Quality["userAgent"]);
 			if (referer.empty()) referer = string(Quality["referer"]);
 			if (cookie.empty()) cookie = string(Quality["cookie"]);
@@ -9864,7 +9891,7 @@ string _PlayitemParse(const string &in path, dictionary &MetaData, array<diction
 				int max = isYoutube ? 8 : 2;
 				for (wait = 0; wait < max; wait++)
 				{
-					int status = http.getStatus(fmtUrl, userAgent);
+					int status = http.getStatus(fmtUrl, userAgent, referer, cookie);
 					if (status == 206 || status == 200)
 					{
 						ok = true;
@@ -9891,7 +9918,9 @@ string _PlayitemParse(const string &in path, dictionary &MetaData, array<diction
 					{
 						string msg = "Each format is not accessible.";
 						HostPrintUTF8("  " + msg);
-						MetaData["errorMessage"] = "[yt-dlp]\r\n" + msg + "\r\n" + inUrl;
+						msg = "[yt-dlp]\r\n" + msg + "\r\n\r\n";
+						msg += !title.empty() ? title : inUrl;
+						MetaData["errorMessage"] = msg;
 					}
 					HostPrintUTF8("\r\n");
 				}
@@ -10352,17 +10381,17 @@ string _PlayitemParse(const string &in path, dictionary &MetaData, array<diction
 	if (cfg.csl > 0)
 	{
 		string msg = "[yt-dlp] Parsing MetaData completed (" + extractor + ").";
-		msg += " - " + tx.qt(inUrl) + "\r\n";
+		msg += " - " + tx.qt(inUrl) + "\r\n\r\n";
 		HostPrintUTF8(msg);
 		
 		if (!cookie.empty())
 		{
-			msg = "[yt-dlp] PotPlayer might fail to play this stream due to its lack of Cookie support.";
-			msg += " - " + tx.qt(inUrl) + "\r\n";
-			HostPrintUTF8(msg);
+			string msg2;
+			msg2 += "[yt-dlp]\r\n";
+			msg2 += "PotPlayer may fail to play this stream due to its lack of Cookie support.\r\n\r\n";
+			msg2 += !title.empty() ? title : inUrl;
+			MetaData["errorMessage"] = msg;
 		}
-		
-		HostPrintUTF8("\r\n");
 	}
 	
 	return outUrl;
